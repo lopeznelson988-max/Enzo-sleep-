@@ -263,6 +263,10 @@ hr.sep{border:0;border-top:1px solid var(--line);margin:4px 0}
 <div id="sheet" class="sheet" hidden><div class="sheet-in" id="sheetIn" role="dialog" aria-modal="true"></div></div>
 <div id="toast" class="toast" hidden></div>
 
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>window.FIREBASE_CONFIG=null;/*FBCONFIG*/</script>
 <script>
 (function(){
 'use strict';
@@ -1374,7 +1378,7 @@ document.addEventListener('click',async ev=>{
         const key=await crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:150000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['decrypt']);
         const j=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv},key,ct)));
         document.activeElement&&document.activeElement.blur();
-        S.profile=j.profile;for(const e of j.events||[])if(e&&e.id&&!S.events.has(e.id))S.events.set(e.id,e);cacheLocal();S.tab='hoy';render();toast((j.events||[]).length+' registros cargados');
+        S.profile=j.profile;for(const e of j.events||[])if(e&&e.id&&!S.events.has(e.id))S.events.set(e.id,e);cacheLocal();if(j.fam){try{localStorage.setItem(FAM_LS,j.fam)}catch(e){}}toast((j.events||[]).length+' registros cargados');setTimeout(()=>location.reload(),900);
       }catch(e){toast('Clave incorrecta o sin conexión')}break}
     case 'add':sheetAdd();break;
     case 'startnap':sheetStart('nap');break;
@@ -1471,13 +1475,27 @@ async function importHash(){
 }
 function tripBanner(){
   const mine=all().filter(e=>e.tz&&e.tz!==HOME_TZ).length;
-  return `<div class="card tip"><span class="bar" style="background:var(--milk)"></span><div><h3>Versión de viaje</h3><p>Funciona sin Claude y guarda los registros solo en este móvil${mine?' ('+mine+' del viaje)':''}. Al volver a España, ve a Ajustes › <b>Copiar copia</b> y pégasela a Claude para unirlos a la app principal.</p></div></div>`;
+  return `<div class="card tip"><span class="bar" style="background:var(--milk)"></span><div><h3>Versión de viaje</h3><p>Funciona sin Claude.${S.cloud?' Sincronizada con el móvil de tu pareja.':' Ahora guarda solo en este móvil.'}${mine?' '+mine+' registros del viaje.':''} Al volver a España, Claude los une a la app principal.</p></div></div>`;
+}
+/* ---------- shared cloud (Firebase): both parents' phones see the same records ---------- */
+const FAM_LS='enzo-fam';
+function famId(){try{return localStorage.getItem(FAM_LS)}catch(e){return null}}
+async function firebaseDb(){
+  const fam=famId();if(!fam||!window.FIREBASE_CONFIG||!window.firebase)return null;
+  if(!firebase.apps.length)firebase.initializeApp(window.FIREBASE_CONFIG);
+  const fs=firebase.firestore();try{await fs.enablePersistence({synchronizeTabs:true})}catch(e){}
+  const auth=firebase.auth();
+  let user=await new Promise(r=>{const u=auth.onAuthStateChanged(x=>{u();r(x)});setTimeout(()=>r(null),4000)});
+  if(!user){try{user=(await auth.signInAnonymously()).user}catch(e){user=null}}
+  if(!user)return null;
+  const fr=fs.collection('families').doc(fam);
+  return {collection:c=>fr.collection(c),doc:p=>{const[c,d]=p.split('/');return fr.collection(c).doc(d)}};
 }
 async function boot(){
   setupTabbar();loadLocal();await importHash();
   if(S.profile)render();
   let db=null;
-  try{db=window.claude&&window.claude.use?await window.claude.use('db'):null}catch(e){db=null}
+  try{db=await firebaseDb()}catch(e){db=null}
   if(!db){if(!S.profile)render();return}
   S.db=db;S.cloud=true;
   let migrated=false,gotProfile=false;
