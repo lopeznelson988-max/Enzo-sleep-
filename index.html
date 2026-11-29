@@ -1207,6 +1207,7 @@ function settingsHTML(now){
     <div class="f" style="display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--muted);font-weight:600">Unidad de biberón<div class="seg" role="group"><button type="button" data-unit="ml" aria-pressed="${unit()==='ml'}">Mililitros (ml)</button><button type="button" data-unit="oz" aria-pressed="${unit()==='oz'}">Onzas (oz)</button></div></div>
     <button class="btn primary" type="submit">Guardar cambios</button>
    </form>
+   <div class="card stack" style="gap:10px;border-color:rgba(124,217,195,.45)"><h3>Cargar historial de Enzo</h3><p class="muted" style="font-size:14px">Con la clave que te dio Claude. Junta los registros sin borrar los nuevos.</p><input id="seed-key" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Clave"><button type="button" class="btn milk block" data-act="loadseed">Cargar historial</button></div>
    <div class="card stack" style="gap:10px"><h3>Datos y copia</h3>
     <p class="muted" style="font-size:14px">${S.cloud?'Los registros se guardan en la nube de esta página. Si la compartes con tu pareja como editora, veréis lo mismo en los dos móviles.':'Ahora mismo los registros se guardan solo en este dispositivo. Haz una copia de vez en cuando.'}</p>
     <div class="grid2"><button class="btn" data-act="csv">Exportar CSV</button><button class="btn" data-act="copyjson">Copiar copia</button></div>
@@ -1378,7 +1379,7 @@ document.addEventListener('click',async ev=>{
         const key=await crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:150000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['decrypt']);
         const j=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv},key,ct)));
         document.activeElement&&document.activeElement.blur();
-        S.profile=j.profile;for(const e of j.events||[])if(e&&e.id&&!S.events.has(e.id))S.events.set(e.id,e);cacheLocal();if(j.fam){try{localStorage.setItem(FAM_LS,j.fam)}catch(e){}}toast((j.events||[]).length+' registros cargados');setTimeout(()=>location.reload(),900);
+        S.profile=S.profile||j.profile;for(const e of j.events||[])if(e&&e.id&&!S.events.has(e.id))S.events.set(e.id,e);cacheLocal();if(j.fam){try{localStorage.setItem(FAM_LS,j.fam);localStorage.setItem('enzo-seed-up','1')}catch(e){}}toast((j.events||[]).length+' registros cargados');setTimeout(()=>location.reload(),900);
       }catch(e){toast('Clave incorrecta o sin conexión')}break}
     case 'add':sheetAdd();break;
     case 'startnap':sheetStart('nap');break;
@@ -1498,6 +1499,13 @@ async function boot(){
   try{db=await firebaseDb()}catch(e){db=null}
   if(!db){if(!S.profile)render();return}
   S.db=db;S.cloud=true;
+  try{if(localStorage.getItem('enzo-seed-up')==='1'&&S.events.size){
+    const have=new Set((await db.collection('events').get()).docs.map(d=>d.id));
+    const miss=all().filter(e=>!have.has(e.id));
+    for(let i=0;i<miss.length;i+=50)await Promise.all(miss.slice(i,i+50).map(e=>db.collection('events').doc(e.id).set(e)));
+    if(S.profile)await db.doc('app/profile').set(S.profile);
+    localStorage.removeItem('enzo-seed-up');if(miss.length)toast(miss.length+' registros subidos a la nube');
+  }}catch(e){}
   let migrated=false,gotProfile=false;
   const fallback=setTimeout(()=>{if(!gotProfile&&!S.profile)render()},5000);
   db.doc('app/profile').onSnapshot(async snap=>{
@@ -1510,7 +1518,7 @@ async function boot(){
     }
     gotProfile=true;migrated=true;clearTimeout(fallback);S.profile={...snap.data()};cacheLocal();render();
   },err=>{S.cloud=false;S.db=null;render()});
-  db.collection('events').where('start','>=',Date.now()-400*D).onSnapshot(snap=>{
+  db.collection('events').where('start','>=',Date.now()-120*D).onSnapshot(snap=>{
     if(snap.metadata.fromCache&&snap.empty&&S.events.size)return;
     if(!snap.empty||!snap.metadata.fromCache){
       if(snap.empty&&S.events.size&&!migrated)return; // local data waiting for migration
