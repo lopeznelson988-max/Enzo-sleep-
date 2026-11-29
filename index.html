@@ -1221,6 +1221,7 @@ function onboardingHTML(){
   const today=keyOf(Date.now());
   return `<form class="onb" id="onbForm">
    <div class="moon" aria-hidden="true"></div>
+   <div class="card stack" style="gap:10px;border-color:rgba(124,217,195,.45)"><h3>¿Ya tienes el historial de Enzo?</h3><p class="muted" style="font-size:14px">Escribe la clave que te dio Claude y cargo sus registros.</p><input id="seed-key" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Clave"><button type="button" class="btn milk block" data-act="loadseed">Cargar historial</button></div>
    <div class="stack" style="gap:8px"><h1>Vamos a conocer a tu bebé</h1><p class="muted">Con su fecha exacta de nacimiento calculo sus ventanas de sueño, siestas, biberones y consejos para cada etapa.</p></div>
    <div class="card stack">
     <label class="f">Nombre<input id="ob-name" value="Enzo" autocomplete="off" required></label>
@@ -1366,6 +1367,15 @@ document.addEventListener('click',async ev=>{
   const a=tg.dataset.act;if(!a)return;
   const now=Date.now();
   switch(a){
+    case 'loadseed':{const k=($('#seed-key').value||'').trim().toLowerCase();if(!k){toast('Escribe la clave');break}
+      try{const buf=new Uint8Array(await (await fetch('seed.bin?v='+Date.now(),{cache:'no-store'})).arrayBuffer());
+        const salt=buf.slice(0,16),iv=buf.slice(16,28),ct=buf.slice(28);
+        const base=await crypto.subtle.importKey('raw',new TextEncoder().encode(k),'PBKDF2',false,['deriveKey']);
+        const key=await crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:150000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['decrypt']);
+        const j=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv},key,ct)));
+        document.activeElement&&document.activeElement.blur();
+        S.profile=j.profile;for(const e of j.events||[])if(e&&e.id&&!S.events.has(e.id))S.events.set(e.id,e);cacheLocal();S.tab='hoy';render();toast((j.events||[]).length+' registros cargados');
+      }catch(e){toast('Clave incorrecta o sin conexión')}break}
     case 'add':sheetAdd();break;
     case 'startnap':sheetStart('nap');break;
     case 'startnight':sheetStart('night');break;
